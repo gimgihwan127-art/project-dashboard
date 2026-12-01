@@ -17,7 +17,8 @@ const BASE = [['id', 'ID'], ['project', '프로젝트ID'], ['projectName', '프�
 const TABLES = {
   project: {
     tab: '프로젝트',
-    cols: [['id', 'ID'], ['name', '프로젝트'], ['notice', '공지사항'], ['about', '행사 개요'], ['infoBy', '공지 수정자'], ['infoAt', '공지 수정일시']],
+    cols: [['id', 'ID'], ['name', '프로젝트'], ['notice', '공지사항'], ['about', '행사 개요'], ['infoBy', '공지 수정자'], ['infoAt', '공지 수정일시'],
+      ['archived', '보관일시'], ['archivedBy', '보관자']],
   },
   member: { tab: '팀원', cols: [...BASE, ['name', '이름']] },
   category: { tab: '카테고리', cols: [...BASE, ['name', '카테고리'], ['status', '현황 메모'], ['color', '색상']] },
