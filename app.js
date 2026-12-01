@@ -150,6 +150,7 @@ function renderAll() {
   renderTabs();
   $('#projTitle').value = project().name;
   renderInfo();
+  renderSearch();
   $('#meInput').value = user;
   $('#meAvatar').textContent = user ? user.trim()[0] : '?';
   renderSummary();
@@ -475,6 +476,101 @@ function renderCalendar() {
 }
 
 // 달력 막대 → 스케줄표의 그 줄로 이동 (숨긴 표·필터에 가려져 있어도 보이게)
+/* 전체 검색: 이름이나 업무명으로 모든 프로젝트의 일정·할 일·업무 요청을 모아 봄 */
+function searchHits(q) {
+  const n = norm(q);
+  const has = (...vals) => vals.some((v) => norm(v).includes(n));
+  const rows = [];
+  const todos = [];
+  const reqs = [];
+  state.projects.forEach((p) => {
+    p.schedules.forEach((sc) => sc.rows.forEach((r) => { if (has(r.owner, r.task)) rows.push({ p, sc, r, span: rowSpan(r) }); }));
+    p.categories.forEach((c) => c.todos.forEach((o) => { if (has(o.owner, o.text)) todos.push({ p, c, o }); }));
+    p.requests.forEach((q2) => { if (has(q2.to, q2.from, q2.title)) reqs.push({ p, q: q2 }); });
+  });
+  // 날짜 순, 날짜 없는 업무는 뒤로
+  rows.sort((a, b) => (a.span ? 0 : 1) - (b.span ? 0 : 1) || (a.span?.s || '').localeCompare(b.span?.s || '') || (a.span?.e || '').localeCompare(b.span?.e || ''));
+  return { rows, todos, reqs };
+}
+
+// 검색어와 같은 부분 강조
+function mark(text, q) {
+  const s = String(text ?? '');
+  const i = q ? s.toLowerCase().indexOf(q.trim().toLowerCase()) : -1;
+  if (!q.trim() || i < 0) return esc(s);
+  return `${esc(s.slice(0, i))}<mark>${esc(s.slice(i, i + q.trim().length))}</mark>${esc(s.slice(i + q.trim().length))}`;
+}
+
+function dueBadge(r, span) {
+  if (r.status === '완료') return '<span class="sb done">완료</span>';
+  if (r.status === '보류') return '<span class="sb hold">보류</span>';
+  if (!span) return '<span class="sb">날짜 없음</span>';
+  const t = today();
+  if (span.e < t) return '<span class="sb late">지연</span>';
+  if (span.s <= t) return '<span class="sb now">진행 기간</span>';
+  const n = Math.round((Date.parse(span.s) - Date.parse(t)) / DAY);
+  return `<span class="sb soon">D-${n}</span>`;
+}
+
+function renderSearch() {
+  const box = $('#search');
+  if (!box) return;
+  const q = ui.q || '';
+  if (!q.trim()) { box.hidden = true; box.innerHTML = ''; return; }
+  const { rows, todos, reqs } = searchHits(q);
+  const showDone = !!ui.qDone;
+  const list = rows.filter((x) => showDone || x.r.status !== '완료');
+  const tds = todos.filter((x) => showDone || !x.o.done);
+  const rqs = reqs.filter((x) => showDone || x.q.status !== '완료');
+  const doneCount = rows.length - list.length + todos.length - tds.length + reqs.length - rqs.length;
+  const projects = new Set([...list, ...tds, ...rqs].map((x) => x.p.id)).size;
+  const proj = (p) => `<span class="sp">${esc(p.name)}</span>`;
+  box.hidden = false;
+  box.innerHTML = `
+    <div class="search-head">
+      <div><h3>‘${esc(q.trim())}’ 검색 결과</h3>
+        <p>프로젝트 ${projects}개 · 일정 ${list.length}개 · 할 일 ${tds.length}개 · 업무 요청 ${rqs.length}개${doneCount && !showDone ? ` · 완료 ${doneCount}개 숨김` : ''}</p></div>
+      <div class="sched-actions">
+        <label class="check"><input type="checkbox" id="searchDone" ${showDone ? 'checked' : ''}> 완료 포함</label>
+        <button class="round-btn" data-act="search-close" title="검색 닫기" aria-label="검색 닫기">${ICON_DEL}</button>
+      </div>
+    </div>
+    ${list.length ? `<h4 class="search-h">일정</h4><div class="search-list">${list.map(({ p, sc, r, span }) => `
+      <button class="search-row ${r.status === '완료' ? 'done' : ''}" data-act="search-go" data-p="${p.id}" data-s="${sc.id}" data-r="${r.id}" title="${esc(p.name)} › ${esc(sc.name)}으로 이동">
+        ${proj(p)}
+        <span class="st"><i style="background:${catColor(p, r.cat)}"></i>${mark(r.task || '(이름 없음)', q)}</span>
+        <span class="so">${mark(r.owner || '담당 미정', q)}</span>
+        <span class="sd">${span ? `${shortDate(span.s)}${span.e !== span.s ? ` ~ ${shortDate(span.e)}` : ''}` : '-'}</span>
+        <span class="ss">${dueBadge(r, span)}<small>${Number(r.progress) || 0}%</small></span>
+      </button>`).join('')}</div>` : ''}
+    ${tds.length ? `<h4 class="search-h">카테고리 할 일</h4><div class="search-list">${tds.map(({ p, c, o }) => `
+      <button class="search-row ${o.done ? 'done' : ''}" data-act="search-goto" data-p="${p.id}" data-to="categories">
+        ${proj(p)}
+        <span class="st"><i style="background:${catColor(p, c.id)}"></i>${mark(o.text || '(내용 없음)', q)}</span>
+        <span class="so">${mark(o.owner || '담당 미정', q)}</span>
+        <span class="sd">${esc(c.name)}</span>
+        <span class="ss"><span class="sb ${o.done ? 'done' : ''}">${o.done ? '완료' : '할 일'}</span></span>
+      </button>`).join('')}</div>` : ''}
+    ${rqs.length ? `<h4 class="search-h">업무 요청 · 질문</h4><div class="search-list">${rqs.map(({ p, q: r }) => `
+      <button class="search-row ${r.status === '완료' ? 'done' : ''}" data-act="search-goto" data-p="${p.id}" data-to="requests">
+        ${proj(p)}
+        <span class="st">[${esc(r.type)}] ${mark(r.title, q)}</span>
+        <span class="so">${mark(r.from || '-', q)} → ${mark(r.to || '-', q)}</span>
+        <span class="sd">${r.due ? `~${shortDate(r.due)}` : '-'}</span>
+        <span class="ss"><span class="sb ${r.status === '완료' ? 'done' : r.due && r.due < today() ? 'late' : ''}">${esc(r.status)}</span></span>
+      </button>`).join('')}</div>` : ''}
+    ${list.length + tds.length + rqs.length ? '' : `<p class="empty">${doneCount ? '완료되지 않은 항목이 없습니다. ‘완료 포함’을 켜 보세요.' : '맞는 일정이 없습니다. 이름이나 업무명을 확인해 주세요.'}</p>`}`;
+}
+
+// 검색 결과에서 프로젝트로 이동
+function openProject(pid) {
+  if (state.activeId === pid) return;
+  state.activeId = pid;
+  ui.reqPerson = '';
+  store.set(LS_ACTIVE, pid);
+  renderAll();
+}
+
 function goToRow(sid, rid) {
   view.hidden = view.hidden.filter((x) => x !== sid);
   pinned.add(rid);
@@ -835,6 +931,11 @@ document.addEventListener('input', (e) => {
     $('#meAvatar').textContent = user ? user[0] : '?';
     return;
   }
+  if (el.id === 'searchInput') {
+    ui.q = el.value;
+    renderSearch();
+    return;
+  }
   if (!el.dataset.t) return;
   const o = targetOf(el);
   if (!o) return;
@@ -856,6 +957,8 @@ document.addEventListener('input', (e) => {
 
 document.addEventListener('change', (e) => {
   const el = e.target;
+  if (el.id === 'searchDone') { ui.qDone = el.checked; return renderSearch(); }
+  if (el.id === 'searchInput') return;
   if (el.id === 'meInput') {
     const p = project();
     if (user && !p.members.includes(user)) { p.members.push(user); save(); }
@@ -975,6 +1078,25 @@ document.addEventListener('click', (e) => {
   const d = b.dataset;
   const p = project();
   switch (d.act) {
+    case 'search-me':
+      if (!user) { toast('오른쪽 위에 내 이름을 먼저 입력해 주세요', true); $('#meInput').focus(); return; }
+      ui.q = user;
+      $('#searchInput').value = user;
+      renderSearch();
+      break;
+    case 'search-close':
+      ui.q = '';
+      $('#searchInput').value = '';
+      renderSearch();
+      break;
+    case 'search-go':
+      openProject(d.p);
+      goToRow(d.s, d.r);
+      break;
+    case 'search-goto':
+      openProject(d.p);
+      document.getElementById(d.to).scrollIntoView();
+      break;
     case 'select-project':
       state.activeId = d.id;
       ui.reqPerson = '';
