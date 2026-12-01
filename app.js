@@ -387,8 +387,8 @@ function rowSpan(r) {
 }
 
 // 직접 넘겨 보기 전에는 이번 달, 이번 달에 업무가 없으면 가장 가까운 업무가 있는 달
-function calMonth(p, spans) {
-  if (ui.cal[p.id]) return ui.cal[p.id];
+function calMonth(key, spans) {
+  if (ui.cal[key]) return ui.cal[key];
   const now = today();
   const month = now.slice(0, 7);
   if (!spans.length || spans.some(({ s, e }) => s.slice(0, 7) <= month && e.slice(0, 7) >= month)) return month;
@@ -401,7 +401,20 @@ function shiftMonth(ym, n) {
   return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7);
 }
 
-function calWeekHTML(p, ws, month, items) {
+// 검색 중에는 전체 프로젝트에서 찾은 일정(프로젝트별 색), 아니면 현재 프로젝트 일정(카테고리 색)
+const PROJ_COLORS = ['#3b82f6', '#f97316', '#10b981', '#a855f7', '#ef4444', '#eab308', '#14b8a6', '#ec4899'];
+function calSource() {
+  const q = (ui.q || '').trim();
+  if (q && !ui.calOwn) {
+    const color = (p) => PROJ_COLORS[state.projects.indexOf(p) % PROJ_COLORS.length];
+    const items = searchHits(q).rows.filter((x) => ui.qDone || x.r.status !== '완료').map((x) => ({ ...x, color: color(x.p) }));
+    return { key: '__search', q, items };
+  }
+  const p = project();
+  return { key: p.id, q, items: p.schedules.flatMap((sc) => sc.rows.map((r) => ({ p, r, sc, span: rowSpan(r), color: catColor(p, r.cat) }))) };
+}
+
+function calWeekHTML(ws, month, items, search) {
   const days = Array.from({ length: 7 }, (_, i) => isoShift(ws, i));
   const we = days[6];
   const now = today();
@@ -425,9 +438,11 @@ function calWeekHTML(p, ws, month, items) {
   const hasMore = hidden.some(Boolean) || open;
 
   const cells = days.map((d, i) => `<div class="cal-day ${d.slice(0, 7) === month ? '' : 'out'} ${d === now ? 'today' : ''} ${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}" style="grid-row:1/-1;grid-column:${i + 1}"><span class="cal-num">${+d.slice(8)}</span></div>`).join('');
-  const barHTML = shown.map(({ r, sc, span, from, to, lane }) => {
-    const label = `${r.task || '(이름 없음)'}\n${r.owner || '담당 미정'} · ${span.s}${span.e !== span.s ? ` ~ ${span.e}` : ''} · ${r.status}\n${sc.name}`;
-    return `<button class="cal-bar ${r.status === '완료' ? 'done' : ''} ${span.s < ws ? 'cont-l' : ''} ${span.e > we ? 'cont-r' : ''}" style="--c:${catColor(p, r.cat)};grid-column:${from + 1}/${to + 2};grid-row:${lane + 2}" data-act="cal-row" data-s="${sc.id}" data-r="${r.id}" title="${esc(label)}"><b>${esc(r.task) || '(이름 없음)'}</b>${r.owner ? `<small>${esc(r.owner)}</small>` : ''}</button>`;
+  const barHTML = shown.map(({ p, r, sc, span, color, from, to, lane }) => {
+    const label = `${r.task || '(이름 없음)'}\n${r.owner || '담당 미정'} · ${span.s}${span.e !== span.s ? ` ~ ${span.e}` : ''} · ${r.status}\n${p.name} › ${sc.name}`;
+    // 검색 중에는 담당자 대신 어느 프로젝트 일정인지 표시
+    const sub = search ? p.name : r.owner;
+    return `<button class="cal-bar ${r.status === '완료' ? 'done' : ''} ${span.s < ws ? 'cont-l' : ''} ${span.e > we ? 'cont-r' : ''}" style="--c:${color};grid-column:${from + 1}/${to + 2};grid-row:${lane + 2}" data-act="cal-row" data-p="${p.id}" data-s="${sc.id}" data-r="${r.id}" title="${esc(label)}"><b>${esc(r.task) || '(이름 없음)'}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</button>`;
   }).join('');
   const more = open
     ? `<button class="cal-more" style="grid-column:1/8;grid-row:${moreRow}" data-act="cal-week" data-w="${ws}">접기</button>`
@@ -438,21 +453,29 @@ function calWeekHTML(p, ws, month, items) {
 function renderCalendar() {
   const p = project();
   const hide = !!view.calHidden;
-  const items = p.schedules.flatMap((sc) => sc.rows.map((r) => ({ r, sc, span: rowSpan(r) })));
+  const src = calSource();
+  const search = src.key === '__search';
+  const items = src.items;
   const dated = items.filter((x) => x.span);
-  const month = calMonth(p, dated.map((x) => x.span));
+  const month = calMonth(src.key, dated.map((x) => x.span));
   const first = `${month}-01`;
   const last = isoShift(`${shiftMonth(month, 1)}-01`, -1);
   const weeks = [];
   for (let ws = isoShift(first, -new Date(first).getUTCDay()); ws <= last; ws = isoShift(ws, 7)) weeks.push(ws);
   const inMonth = dated.filter(({ span }) => span.s <= last && span.e >= first);
-  const usedCats = p.categories.filter((c) => inMonth.some(({ r }) => r.cat === c.id));
-  const uncat = inMonth.some(({ r }) => !p.categories.some((c) => c.id === r.cat));
   const undated = items.length - dated.length;
+  // 색 설명: 검색 중에는 프로젝트, 평소에는 카테고리
+  const legend = search
+    ? [...new Map(inMonth.map(({ p: x, color }) => [x.id, `<span style="--c:${color}">${esc(x.name)}</span>`])).values()].join('')
+    : p.categories.filter((c) => inMonth.some(({ r }) => r.cat === c.id)).map((c) => `<span style="--c:${catColor(p, c.id)}">${esc(c.name)}</span>`).join('')
+      + (inMonth.some(({ r }) => !p.categories.some((c) => c.id === r.cat)) ? '<span style="--c:#c4c9cf">미분류</span>' : '');
+  const switchBtn = src.q ? `<button class="btn-outline" data-act="cal-own">${search ? '현재 프로젝트 달력 보기' : `‘${esc(src.q)}’ 일정 보기`}</button>` : '';
   $('#calendar').innerHTML = `
     <div class="section-title">
-      <div><h2>일정 달력</h2><p>스케줄표의 시작일·종료일이 자동으로 표시됩니다. 막대를 누르면 스케줄표의 그 업무로 이동합니다.</p></div>
-      <div class="sched-actions"><button class="btn-outline" data-act="cal-toggle">${hide ? '펼치기 ▾' : '숨기기 ▴'}</button></div>
+      <div><h2>일정 달력${search ? ` <span class="cal-mode">‘${esc(src.q)}’ 일정 · 전체 프로젝트</span>` : ''}</h2>
+        <p>${search ? `검색한 이름·업무명에 해당하는 일정만 모든 프로젝트에서 모아 보여 줍니다. 검색을 지우면 현재 프로젝트 달력으로 돌아갑니다.`
+          : '스케줄표의 시작일·종료일이 자동으로 표시됩니다. 막대를 누르면 스케줄표의 그 업무로 이동합니다.'}</p></div>
+      <div class="sched-actions">${switchBtn}<button class="btn-outline" data-act="cal-toggle">${hide ? '펼치기 ▾' : '숨기기 ▴'}</button></div>
     </div>
     ${hide ? '' : `<div class="card cal">
       <div class="cal-head">
@@ -463,14 +486,13 @@ function renderCalendar() {
           <button class="btn-outline" data-act="cal-today">오늘</button>
         </div>
         <div class="cal-legend">
-          ${usedCats.map((c) => `<span style="--c:${catColor(p, c.id)}">${esc(c.name)}</span>`).join('')}
-          ${uncat ? '<span style="--c:#c4c9cf">미분류</span>' : ''}
+          ${legend}
           <em>이번 달 업무 ${inMonth.length}개${undated ? ` · 날짜 없는 업무 ${undated}개` : ''}</em>
         </div>
       </div>
       <div class="table-wrap"><div class="cal-grid">
         <div class="cal-dow">${['일', '월', '화', '수', '목', '금', '토'].map((d) => `<span>${d}</span>`).join('')}</div>
-        ${weeks.map((ws) => calWeekHTML(p, ws, month, dated)).join('')}
+        ${weeks.map((ws) => calWeekHTML(ws, month, dated, search)).join('')}
       </div></div>
     </div>`}`;
 }
@@ -532,6 +554,7 @@ function renderSearch() {
         <p>프로젝트 ${projects}개 · 일정 ${list.length}개 · 할 일 ${tds.length}개 · 업무 요청 ${rqs.length}개${doneCount && !showDone ? ` · 완료 ${doneCount}개 숨김` : ''}</p></div>
       <div class="sched-actions">
         <label class="check"><input type="checkbox" id="searchDone" ${showDone ? 'checked' : ''}> 완료 포함</label>
+        ${list.length ? '<button class="btn-outline" data-act="search-cal">달력으로 보기</button>' : ''}
         <button class="round-btn" data-act="search-close" title="검색 닫기" aria-label="검색 닫기">${ICON_DEL}</button>
       </div>
     </div>
@@ -933,7 +956,9 @@ document.addEventListener('input', (e) => {
   }
   if (el.id === 'searchInput') {
     ui.q = el.value;
+    ui.calOwn = false;
     renderSearch();
+    renderCalendar();
     return;
   }
   if (!el.dataset.t) return;
@@ -957,7 +982,7 @@ document.addEventListener('input', (e) => {
 
 document.addEventListener('change', (e) => {
   const el = e.target;
-  if (el.id === 'searchDone') { ui.qDone = el.checked; return renderSearch(); }
+  if (el.id === 'searchDone') { ui.qDone = el.checked; renderSearch(); return renderCalendar(); }
   if (el.id === 'searchInput') return;
   if (el.id === 'meInput') {
     const p = project();
@@ -1081,13 +1106,22 @@ document.addEventListener('click', (e) => {
     case 'search-me':
       if (!user) { toast('오른쪽 위에 내 이름을 먼저 입력해 주세요', true); $('#meInput').focus(); return; }
       ui.q = user;
+      ui.calOwn = false;
       $('#searchInput').value = user;
       renderSearch();
+      renderCalendar();
       break;
     case 'search-close':
       ui.q = '';
       $('#searchInput').value = '';
       renderSearch();
+      renderCalendar();
+      break;
+    case 'search-cal':
+      ui.calOwn = false;
+      if (view.calHidden) { view.calHidden = false; keepView(); }
+      renderCalendar();
+      document.getElementById('calendar').scrollIntoView();
       break;
     case 'search-go':
       openProject(d.p);
@@ -1226,14 +1260,19 @@ document.addEventListener('click', (e) => {
     case 'xl-import': xl.target = d.s || ''; $('#xlFile').click(); break;
     case 'xl-close': $('#xlDialog').close(); break;
     case 'cal-move': {
-      const months = p.schedules.flatMap((sc) => sc.rows).map(rowSpan).filter(Boolean);
-      ui.cal[p.id] = shiftMonth(calMonth(p, months), +d.n);
+      const src = calSource();
+      ui.cal[src.key] = shiftMonth(calMonth(src.key, src.items.map((x) => x.span).filter(Boolean)), +d.n);
       ui.calOpen.clear();
       renderCalendar();
       break;
     }
+    case 'cal-own':
+      ui.calOwn = !ui.calOwn;
+      ui.calOpen.clear();
+      renderCalendar();
+      break;
     case 'cal-today':
-      ui.cal[p.id] = today().slice(0, 7);
+      ui.cal[calSource().key] = today().slice(0, 7);
       ui.calOpen.clear();
       renderCalendar();
       break;
@@ -1247,7 +1286,10 @@ document.addEventListener('click', (e) => {
       keepView();
       renderCalendar();
       break;
-    case 'cal-row': goToRow(d.s, d.r); break;
+    case 'cal-row':
+      openProject(d.p);
+      goToRow(d.s, d.r);
+      break;
     case 'file-add': $('#attachFile').click(); break;
     case 'file-view': { const f = p.files.find((x) => x.id === d.f); if (f) viewFile(f); break; }
     case 'file-down': { const f = p.files.find((x) => x.id === d.f); if (f) downloadFile(f); break; }
