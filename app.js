@@ -144,7 +144,8 @@ function save() {
 /* ---------------- 렌더링 ---------------- */
 
 const ICON_DEL = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
-const ICON_TRASH = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>';
+const ICON_BOX = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg>';
+const ICON_TRASH ='<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>';
 
 function renderAll() {
   renderTabs();
@@ -177,7 +178,15 @@ function refreshExcept(section) {
 function renderInfo() {
   const p = project();
   const meta = p.infoAt ? `${esc(p.infoBy) || '-'} · ${fmt(p.infoAt)} 수정` : '';
+  const live = state.projects.find((x) => !x.archived);
   $('#info').innerHTML = `
+    ${p.archived ? `<div class="archived-bar">
+      <span>${ICON_BOX}<b>보관된 프로젝트</b> · ${esc(p.archivedBy) || '-'}님이 ${fmt(p.archived)}에 보관함에 넣었습니다. 내용은 그대로 보고 고칠 수 있습니다.</span>
+      <span class="archived-actions">
+        <button class="btn-light" data-act="archive-restore" data-id="${p.id}">보관 해제</button>
+        ${live ? `<button class="btn-dark" data-act="select-project" data-id="${live.id}">진행 중 프로젝트로</button>` : ''}
+      </span>
+    </div>` : ''}
     <div class="card notice ${p.notice?.trim() ? '' : 'empty'}">
       <div class="info-head"><h3><span class="notice-ico" aria-hidden="true">📢</span>공지사항</h3><small class="info-meta">${meta}</small></div>
       <textarea class="info-text" data-t="proj" data-k="notice" rows="1" placeholder="팀원 모두가 봐야 할 공지를 적어 주세요 (예: 11/20 리허설 14시 집합)">${esc(p.notice)}</textarea>
@@ -202,14 +211,53 @@ function renderTabs() {
   const cur = project();
   const box = $('#tabs');
   const left = box.scrollLeft;
-  box.innerHTML = state.projects.map((p) => `<button class="tab ${p.id === cur.id ? 'active' : ''}" data-act="select-project" data-id="${p.id}" title="더블클릭하여 이름 변경">${esc(p.name) || '이름 없음'}</button>`).join('');
+  // 보관한 프로젝트는 탭에서 숨김 (보관함에서 열어 보는 중이면 그 탭만 끝에 표시)
+  box.innerHTML = state.projects.filter((p) => !p.archived || p.id === cur.id).map((p) => `<button class="tab ${p.id === cur.id ? 'active' : ''} ${p.archived ? 'archived' : ''}" data-act="select-project" data-id="${p.id}" title="${p.archived ? '보관된 프로젝트' : '더블클릭하여 이름 변경'}">${p.archived ? '📦 ' : ''}${esc(p.name) || '이름 없음'}</button>`).join('');
   box.scrollLeft = left;
+  const n = state.projects.filter((p) => p.archived).length;
+  const ab = $('#archiveBtn');
+  if (ab) {
+    ab.hidden = !n;
+    ab.innerHTML = `${ICON_BOX}<span>보관함</span><b>${n}</b>`;
+  }
+  const tg = $('#archiveToggle');
+  if (tg) {
+    tg.title = cur.archived ? '보관 해제 (진행 중 프로젝트로 되돌리기)' : '끝난 프로젝트로 보관함에 넣기';
+    tg.classList.toggle('on', !!cur.archived);
+  }
+  if ($('#archiveDialog')?.open) renderArchive();
   // 프로젝트를 바꿨을 때만 그 탭으로 이동 (자동 갱신 때는 넘겨 보던 위치 유지)
   if (ui.tabShown !== cur.id) {
     ui.tabShown = cur.id;
     showActiveTab();
   }
   updateTabNav();
+}
+
+// 보관함: 끝난 프로젝트 목록 (최근에 보관한 순)
+function renderArchive() {
+  const list = state.projects.filter((p) => p.archived).sort((a, b) => String(b.archived).localeCompare(String(a.archived)));
+  $('#archiveBody').innerHTML = list.length ? `<div class="archive-list">${list.map((p) => {
+    const rows = allRows(p);
+    const spans = rows.map(rowSpan).filter(Boolean);
+    const s = spans.map((x) => x.s).sort()[0];
+    const e = spans.map((x) => x.e).sort().pop();
+    const done = rows.filter((r) => r.status === '완료').length;
+    return `<div class="archive-item ${p.id === state.activeId ? 'cur' : ''}">
+      <div class="archive-main">
+        <b>${esc(p.name) || '이름 없음'}</b>
+        <small>${s ? `${s.replaceAll('-', '.')} ~ ${e.replaceAll('-', '.')} · ` : ''}업무 ${rows.length}개${rows.length ? ` (완료 ${done})` : ''} · 자료 ${p.files.length}개</small>
+        <small>${esc(p.archivedBy) || '-'} · ${fmt(p.archived)} 보관</small>
+      </div>
+      <button class="btn-light" data-act="archive-view" data-id="${p.id}">열어 보기</button>
+      <button class="btn-dark" data-act="archive-restore" data-id="${p.id}">보관 해제</button>
+    </div>`;
+  }).join('')}</div>` : '<p class="empty">보관된 프로젝트가 없습니다. 끝난 프로젝트에서 상단의 보관함 아이콘을 누르면 이곳으로 옮겨집니다.</p>';
+}
+
+function setArchived(p, on) {
+  p.archived = on ? now() : '';
+  p.archivedBy = on ? user || '익명' : '';
 }
 
 // 현재 프로젝트 탭이 가려져 있으면 보이는 곳까지만 이동
@@ -505,7 +553,8 @@ function searchHits(q) {
   const rows = [];
   const todos = [];
   const reqs = [];
-  state.projects.forEach((p) => {
+  // 보관함에 넣은(끝난) 프로젝트는 검색·달력에서 뺌
+  state.projects.filter((p) => !p.archived).forEach((p) => {
     p.schedules.forEach((sc) => sc.rows.forEach((r) => { if (has(r.owner, r.task)) rows.push({ p, sc, r, span: rowSpan(r) }); }));
     p.categories.forEach((c) => c.todos.forEach((o) => { if (has(o.owner, o.text)) todos.push({ p, c, o }); }));
     p.requests.forEach((q2) => { if (has(q2.to, q2.from, q2.title)) reqs.push({ p, q: q2 }); });
@@ -1151,11 +1200,42 @@ document.addEventListener('click', (e) => {
     }
     case 'delete-project':
       if (state.projects.length === 1) return toast('마지막 프로젝트는 삭제할 수 없습니다', true);
-      if (!confirm(`'${p.name}' 프로젝트와 모든 데이터를 삭제할까요?`)) return;
+      if (!confirm(`'${p.name}' 프로젝트와 모든 데이터를 삭제할까요?${p.archived ? '' : '\n(끝난 프로젝트라면 삭제 대신 보관함에 넣어 둘 수 있습니다)'}`)) return;
       state.projects = state.projects.filter((x) => x.id !== p.id);
-      state.activeId = state.projects[0].id;
+      state.activeId = (state.projects.find((x) => !x.archived) || state.projects[0]).id;
       save(); renderAll();
       break;
+    case 'archive-toggle': {
+      if (p.archived) { setArchived(p, false); save(); renderAll(); toast(`'${p.name}'을(를) 보관함에서 꺼냈습니다`); break; }
+      if (!confirm(`'${p.name}' 프로젝트를 보관함에 넣을까요?\n탭과 전체 검색에서 숨겨지고, 데이터는 그대로 남아 언제든 꺼낼 수 있습니다.`)) return;
+      setArchived(p, true);
+      const next = state.projects.find((x) => !x.archived);
+      if (next) { state.activeId = next.id; store.set(LS_ACTIVE, next.id); }
+      ui.reqPerson = '';
+      save(); renderAll();
+      toast(`'${p.name}'을(를) 보관함에 넣었습니다`);
+      break;
+    }
+    case 'archive-open':
+      renderArchive();
+      $('#archiveDialog').showModal();
+      break;
+    case 'archive-close':
+      $('#archiveDialog').close();
+      break;
+    case 'archive-view':
+      $('#archiveDialog').close();
+      openProject(d.id);
+      window.scrollTo(0, 0);
+      break;
+    case 'archive-restore': {
+      const t = state.projects.find((x) => x.id === d.id);
+      if (!t) return;
+      setArchived(t, false);
+      save(); renderAll();
+      toast(`'${t.name}'을(를) 보관함에서 꺼냈습니다`);
+      break;
+    }
     case 'add-schedule':
       p.schedules.push({ id: uid(), name: `스케줄표 ${p.schedules.length + 1}`, rows: [] });
       save(); renderSchedules();
@@ -1831,7 +1911,7 @@ function xlApply() {
  * 여러 명이 동시에 고쳐도 서로 덮어쓰지 않고, 시트에서 직접 고친 내용도 반영됨 */
 
 const KINDS = {
-  project: ['name', 'notice', 'about', 'infoBy', 'infoAt'],
+  project: ['name', 'notice', 'about', 'infoBy', 'infoAt', 'archived', 'archivedBy'],
   member: ['project', 'projectName', 'name'],
   category: ['project', 'projectName', 'name', 'status', 'color'],
   todo: ['project', 'projectName', 'category', 'categoryName', 'text', 'owner', 'done'],
@@ -1885,7 +1965,7 @@ function flatten(s) {
 
 function build(flat) {
   const of = (kind) => [...flat.values()].filter((x) => x.kind === kind);
-  const projects = of('project').map(({ id, f }) => ({ id, ...pick(f, ['name', 'notice', 'about', 'infoBy', 'infoAt']), members: [], categories: [], schedules: [], requests: [], files: [] }));
+  const projects = of('project').map(({ id, f }) => ({ id, ...pick(f, KINDS.project), members: [], categories: [], schedules: [], requests: [], files: [] }));
   const P = new Map(projects.map((p) => [p.id, p]));
   of('member').forEach(({ f }) => P.get(f.project)?.members.push(f.name));
   of('category').forEach(({ id, f }) => P.get(f.project)?.categories.push({ id, name: f.name, status: f.status, color: f.color, todos: [] }));
