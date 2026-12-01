@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Project Board</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-  <link rel="stylesheet" href="style.css?v=20261125">
+  <link rel="stylesheet" href="style.css?v=20261201">
 </head>
 <body>
   <div class="app">
@@ -66,7 +66,13 @@
       <button class="chip" data-act="scroll" data-target="files">자료</button>
       <button class="chip" data-act="scroll" data-target="categories">카테고리 현황</button>
       <button class="chip" data-act="scroll" data-target="requests">업무 요청</button>
+      <div class="search-box">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input type="search" id="searchInput" placeholder="이름·업무명으로 전체 프로젝트 검색" autocomplete="off" aria-label="전체 프로젝트 검색">
+        <button type="button" class="btn-dark" data-act="search-me" title="내 이름으로 맡은 일정 모아 보기">내 일정</button>
+      </div>
     </div>
+    <section class="card search-panel" id="search" data-section="search" hidden></section>
 
     <section class="grid-top" id="summary" data-section="summary"></section>
     <section id="calendar" data-section="calendar"></section>
@@ -135,6 +141,6 @@
 
   <div class="col-menu" id="colMenu" hidden></div>
   <div class="toast" id="toast"></div>
-  <script src="app.js?v=20261125"></script>
+  <script src="app.js?v=20261201"></script>
 </body>
 </html>
